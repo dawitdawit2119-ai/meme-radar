@@ -50,6 +50,11 @@ test("a buy: fee and new-account rent are not part of the price; the pool is not
   assert.ok(Math.abs(legPrice(leg) - 0.001) < 1e-12);
 });
 
+test("a token transfer that leaves rent dust is not a sell", () => {
+  const p = parseTx("s3", swap("s3", 100, 400_000, 1000, 0)); // 0.0004 SOL back, e.g. Token-2022 rent difference
+  assert.equal(legSide(p.legs[0]!), null);
+});
+
 test("a failed transaction yields no legs", () => {
   const raw = swap("s2", 100, -1e9, 0, 1000);
   raw.meta!.err = { InstructionError: [0, "Custom"] };

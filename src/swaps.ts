@@ -103,11 +103,16 @@ export function parseTx(sig: string, tx: RawTx): ParsedTx {
   return { sig, time, failed: false, legs };
 }
 
+// Token-2022 accounts (newer pump.fun coins) cost a different rent than the classic one backed
+// out above, so a plain transfer can leave a few thousandths of a SOL that look like a trade.
+// Anything under this is rent/fee noise, not a buy or sell.
+export const MIN_TRADE_SOL = 0.003;
+
 /** A leg is a trade when tokens and SOL moved in opposite directions. */
 export function legSide(leg: Leg): "buy" | "sell" | null {
-  if (leg.tokenDelta > 0 && leg.solDelta < -1e-6) return "buy";
-  if (leg.tokenDelta < 0 && leg.solDelta > 1e-6) return "sell";
-  return null; // transfer, airdrop, or token-for-token route
+  if (leg.tokenDelta > 0 && leg.solDelta <= -MIN_TRADE_SOL) return "buy";
+  if (leg.tokenDelta < 0 && leg.solDelta >= MIN_TRADE_SOL) return "sell";
+  return null; // transfer, airdrop, rent noise, or token-for-token route
 }
 
 export function legPrice(leg: Leg): number {
