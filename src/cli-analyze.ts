@@ -32,6 +32,7 @@ for (const w of a.walls) {
 }
 
 console.log(`\nPlan: entry ${sci(a.plan.entry)} | take-profit ${sci(a.plan.takeProfit)} (${a.plan.upsideX.toFixed(2)}x) | stop ${sci(a.plan.stopLoss)}`);
+console.log(`\n>>> ${a.signal.action}: ${a.signal.why}`);
 console.log(`Score: ${a.score.score}/100${a.score.rejected ? `  REJECTED: ${a.score.rejected}` : ""}`);
 for (const r of a.score.reasons) console.log(`  - ${r}`);
 if (a.rpcNote) console.log(`Note: ${a.rpcNote}`);

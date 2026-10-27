@@ -12,6 +12,7 @@ export interface SellEvent {
 
 export interface TokenRound {
   mint: string;
+  firstBuyAt: number; // unix seconds
   costSol: number;
   proceedsSol: number;
   sells: SellEvent[];
@@ -51,7 +52,7 @@ export function replayRounds(owner: string, txs: ParsedTx[]): TokenRound[] {
       let st = byMint.get(leg.mint);
       if (side === "buy") {
         if (!st) {
-          st = { tokens: 0, cost: 0, firstBuy: tx.time, round: { mint: leg.mint, costSol: 0, proceedsSol: 0, sells: [] } };
+          st = { tokens: 0, cost: 0, firstBuy: tx.time, round: { mint: leg.mint, firstBuyAt: tx.time, costSol: 0, proceedsSol: 0, sells: [] } };
           byMint.set(leg.mint, st);
         }
         st.tokens += leg.tokenDelta;

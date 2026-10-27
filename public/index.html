@@ -117,13 +117,20 @@ function scoreCell(a) {
   return `<span class="score ${c}">${a.score.score}</span>`;
 }
 
+function signalTag(a) {
+  const s = a.signal;
+  if (!s) return '<span class="m">—</span>';
+  const c = s.action === "BUY NOW" ? "g" : s.action === "AVOID" ? "r" : "a";
+  return `<b class="${c}" title="${esc(s.why)}">${s.action}</b>`;
+}
+
 function renderCoins() {
   const rows = S.analyses.map((a) => `
     <tr class="click ${selected === a.token ? "sel" : ""}" data-t="${esc(a.token)}">
-      <td><b>${esc(a.symbol)}</b></td><td>${scoreCell(a)}</td>
+      <td><b>${esc(a.symbol)}</b></td><td>${signalTag(a)}</td><td>${scoreCell(a)}</td>
       <td>${a.plan.upsideX.toFixed(2)}x</td><td>${usd(a.liqUsd)}</td><td>${usd(a.marketCap)}</td>
       <td>${a.window.buySol.toFixed(1)} / ${a.window.sellSol.toFixed(1)}</td><td class="m">${ago(a.analyzedAt)}</td></tr>`).join("");
-  $("coins").innerHTML = `<tr><th>Coin</th><th>Score</th><th>To wall</th><th>Liquidity</th><th>MC</th><th>Buy/Sell SOL</th><th>Age</th></tr>${rows || '<tr><td colspan="7" class="m">Waiting for the first scan…</td></tr>'}`;
+  $("coins").innerHTML = `<tr><th>Coin</th><th>Signal</th><th>Score</th><th>To wall</th><th>Liquidity</th><th>MC</th><th>Buy/Sell SOL</th><th>Age</th></tr>${rows || '<tr><td colspan="8" class="m">Waiting for the first scan…</td></tr>'}`;
   for (const tr of $("coins").querySelectorAll("tr.click")) tr.onclick = () => { selected = tr.dataset.t; renderCoins(); renderDetail(); };
 }
 
@@ -154,13 +161,24 @@ function renderDetail() {
       <div><span>Top 10 wallets</span>${a.top10Pct == null ? "?" : a.top10Pct.toFixed(1) + "%"}</div>
       <div><span>Plan</span>TP ${a.plan.upsideX.toFixed(2)}x · SL -${S.settings.stopLossPct}%</div>
     </div>
-    <div>Score <b>${a.score.score}</b>${a.score.rejected ? ` <span class="r">rejected: ${esc(a.score.rejected)}</span>` : ""}</div>
+    ${a.signal ? `<div style="font-size:16px;margin-bottom:6px">${signalTag(a)} <span>${esc(a.signal.why)}</span></div>` : ""}
+    <div>Score <b>${a.score.score}</b>${a.score.rejected ? ` <span class="r">rejected: ${esc(a.score.rejected)}</span>` : ""}
+      ${S.mode === "paper" ? `<button id="paperbuy" style="margin-left:10px">Paper-buy now</button>` : ""}</div>
     <ul class="reasons">${a.score.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
     ${a.rpcNote ? `<p class="m">${esc(a.rpcNote)}</p>` : ""}
     <h2 style="margin-top:14px">Sell-wall map (where big holders usually take profit)</h2>
     <div class="scroll"><table class="walls"><tr><th>From now</th><th>Price SOL</th><th>Would sell</th><th>Drop</th><th>Wallets</th><th></th></tr>${walls || '<tr><td colspan="6" class="m">No predictable sellers</td></tr>'}</table></div>
     <h2 style="margin-top:14px">Big holders</h2>
     <div class="scroll"><table><tr><th>Wallet</th><th>Supply</th><th>Entry SOL</th><th>Now</th><th>Sold</th><th>Habit</th><th>Next sell</th></tr>${holders}</table></div>`;
+  const pb = $("paperbuy");
+  if (pb) pb.onclick = async () => {
+    pb.disabled = true; pb.textContent = "Re-analyzing and buying…";
+    try {
+      const r = await api("/api/analyze", { token: a.token, trade: true, force: true });
+      if (r.positionId == null) alert("Not bought: see the log (limits, price ran, or already bought in the last 6h)");
+      await refresh();
+    } catch (e) { alert(e.message); }
+  };
 }
 
 function renderPositions() {

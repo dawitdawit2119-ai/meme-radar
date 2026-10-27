@@ -7,6 +7,8 @@ export const db = new DatabaseSync(process.env.DB_PATH || "data/radar.db");
 
 db.exec(`
 PRAGMA journal_mode = WAL;
+-- the app, the tracker and the backtest can run at once: wait for a lock instead of failing
+PRAGMA busy_timeout = 10000;
 
 -- Parsed transactions are immutable, so caching them saves most of the free RPC budget:
 -- wallet histories and pool histories overlap heavily.

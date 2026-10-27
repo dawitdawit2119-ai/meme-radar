@@ -75,7 +75,10 @@ export function startServer(): void {
             const token = String(body.token ?? "").trim();
             if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(token)) return send(res, 400, { error: "Not a Solana address" });
             const a = await analyzeToken(token);
-            if (body.trade === true) await tryEnter(a);
+            if (body.trade === true) {
+              const id = await tryEnter(a, { force: body.force === true });
+              return send(res, 200, { ...a, positionId: id });
+            }
             return send(res, 200, a);
           }
           case "/api/scan":

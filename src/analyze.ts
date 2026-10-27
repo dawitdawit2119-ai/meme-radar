@@ -2,7 +2,18 @@ import { PublicKey } from "@solana/web3.js";
 import { config } from "./config.ts";
 import { db } from "./db.ts";
 import { bestPairFor, type Pair } from "./dexscreener.ts";
-import { buildWalls, expectedSells, makePlan, scoreCoin, type Holder, type Score, type TradePlan, type WallLevel } from "./model.ts";
+import {
+  buildWalls,
+  entrySignal,
+  expectedSells,
+  makePlan,
+  scoreCoin,
+  type EntrySignal,
+  type Holder,
+  type Score,
+  type TradePlan,
+  type WallLevel,
+} from "./model.ts";
 import { mapLimit, rpc } from "./rpc.ts";
 import { fetchManyParsed, legSide, signaturesFor, type ParsedTx } from "./swaps.ts";
 import { getProfile, type WalletProfile } from "./wallets.ts";
@@ -39,6 +50,7 @@ export interface Analysis {
   walls: WallLevel[];
   plan: TradePlan;
   score: Score;
+  signal: EntrySignal;
   watch: { owner: string; tokens: number }[]; // big holders to watch while in a trade
   analyzedAt: number;
   rpcNote?: string;
@@ -250,6 +262,7 @@ export async function analyzeToken(token: string, knownPair?: Pair): Promise<Ana
     walls,
     plan,
     score,
+    signal: entrySignal(score, plan, config.minScore, config.minUpsideX),
     watch: known
       .filter((h) => h.profile?.type !== "bot/sniper")
       .sort((a, b) => b.tokens - a.tokens)

@@ -150,15 +150,24 @@ export function canBuy(): string | null {
   return null;
 }
 
-export async function tryEnter(a: Analysis): Promise<void> {
+/**
+ * Buys when the analysis says BUY NOW. `force` (paper mode only) buys whatever the signal says,
+ * so experiments can compare the signal's picks against its rejects. Returns the position id.
+ */
+export async function tryEnter(a: Analysis, opts: { force?: boolean } = {}): Promise<number | null> {
+  const force = opts.force === true && !config.liveTrading;
   const blocked = canBuy();
-  if (blocked) return;
-  if (a.score.rejected || a.score.score < config.minScore) return;
-  if (Date.now() - a.analyzedAt > 5 * 60_000) return;
+  if (blocked) return null;
+  if (a.signal.action === "AVOID") {
+    logEvent("info", `Skip ${a.symbol}: AVOID (${a.signal.why}); even a forced buy never overrides this`);
+    return null;
+  }
+  if (!force && (a.score.rejected || a.score.score < config.minScore)) return null;
+  if (Date.now() - a.analyzedAt > 5 * 60_000) return null;
   const recent = db
     .prepare("SELECT 1 FROM positions WHERE token = ? AND opened_at > ?")
     .get(a.token, Date.now() - 6 * 3600_000);
-  if (recent) return; // no re-buying the same coin within 6h
+  if (recent) return null; // no re-buying the same coin within 6h
 
   const lamports = BigInt(Math.round(config.tradeSizeSol * 1e9));
   const q = await quote(WSOL, a.token, lamports);
@@ -166,11 +175,11 @@ export async function tryEnter(a: Analysis): Promise<void> {
   const fillPrice = config.tradeSizeSol / tokens;
   if (fillPrice > a.priceSol * 1.1) {
     logEvent("info", `Skip ${a.symbol}: price ran ${((fillPrice / a.priceSol - 1) * 100).toFixed(0)}% since analysis`);
-    return;
+    return null;
   }
-  if (a.plan.takeProfit / fillPrice < config.minUpsideX) {
-    logEvent("info", `Skip ${a.symbol}: after slippage only ${(a.plan.takeProfit / fillPrice).toFixed(2)}x to target`);
-    return;
+  if (!force && fillPrice > a.signal.maxEntry) {
+    logEvent("info", `Skip ${a.symbol}: fill ${fillPrice.toExponential(3)} is above the max entry ${a.signal.maxEntry.toExponential(3)}`);
+    return null;
   }
 
   let sig: string | null = null;
@@ -180,7 +189,7 @@ export async function tryEnter(a: Analysis): Promise<void> {
     held = Number(await tokenBalanceRaw(a.token)) / 10 ** a.decimals || tokens;
   }
   const entry = config.tradeSizeSol / held;
-  db.prepare(
+  const res = db.prepare(
     `INSERT INTO positions (token, symbol, pair, decimals, mode, status, entry_price, tokens, cost_sol, tp, sl, watch_json, opened_at, buy_sig)
      VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
@@ -200,8 +209,9 @@ export async function tryEnter(a: Analysis): Promise<void> {
   );
   logEvent(
     "trade",
-    `BUY ${a.symbol} (${config.liveTrading ? "LIVE" : "paper"}) ${config.tradeSizeSol} SOL @ ${entry.toExponential(3)} | TP ${a.plan.takeProfit.toExponential(3)} (${(a.plan.takeProfit / entry).toFixed(2)}x) | score ${a.score.score}`,
+    `BUY ${a.symbol} (${config.liveTrading ? "LIVE" : "paper"}${force ? ", forced" : ""}) ${config.tradeSizeSol} SOL @ ${entry.toExponential(3)} | TP ${a.plan.takeProfit.toExponential(3)} (${(a.plan.takeProfit / entry).toFixed(2)}x) | ${a.signal.action}, score ${a.score.score}`,
   );
+  return Number(res.lastInsertRowid);
 }
 
 export async function exitPosition(p: Position, reason: string): Promise<void> {

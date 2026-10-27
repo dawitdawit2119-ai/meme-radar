@@ -10,6 +10,9 @@
   "scripts": {
     "start": "tsx --no-warnings=ExperimentalWarning src/index.ts",
     "analyze": "tsx --no-warnings=ExperimentalWarning src/cli-analyze.ts",
+    "backtest": "tsx --no-warnings=ExperimentalWarning src/backtest.ts",
+    "track": "tsx --no-warnings=ExperimentalWarning src/track.ts",
+    "experiment": "tsx --no-warnings=ExperimentalWarning src/experiment.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts"
   },

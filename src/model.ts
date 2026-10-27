@@ -47,18 +47,24 @@ export function reserveAt(price: number, p0: number, solReserve0: number): numbe
 const blend = (observed: number, prior: number, conf: number) =>
   Number.isFinite(observed) && observed > 0 ? conf * observed + (1 - conf) * prior : prior;
 
+/** Predicted habit: first take-profit multiple and size, then where the rest goes. */
+export function habitTargets(prof: WalletProfile | null): { m1: number; f1: number; m2: number } {
+  const conf = prof?.confidence ?? 0;
+  const m1 = blend(prof?.firstSellMultiple ?? NaN, PRIOR.firstSellMultiple, conf);
+  const f1 = Math.min(1, Math.max(0.1, blend(prof?.firstSellFraction ?? NaN, PRIOR.firstSellFraction, conf)));
+  const m2 = Math.max(m1 * 1.1, blend(prof?.avgSellMultiple ?? NaN, PRIOR.avgSellMultiple, conf));
+  return { m1, f1, m2 };
+}
+
 export function expectedSells(h: Holder, p0: number): SellIntent[] {
   if (h.avgCost === null || h.avgCost <= 0 || h.tokens <= 0) return [];
   const prof = h.profile;
-  const conf = prof?.confidence ?? 0;
 
   if (prof?.type === "bot/sniper" && p0 > h.avgCost) {
     return [{ owner: h.owner, price: p0, tokens: h.tokens, kind: "bot exit" }];
   }
 
-  const m1 = blend(prof?.firstSellMultiple ?? NaN, PRIOR.firstSellMultiple, conf);
-  const f1 = Math.min(1, Math.max(0.1, blend(prof?.firstSellFraction ?? NaN, PRIOR.firstSellFraction, conf)));
-  const m2 = Math.max(m1 * 1.1, blend(prof?.avgSellMultiple ?? NaN, PRIOR.avgSellMultiple, conf));
+  const { m1, f1, m2 } = habitTargets(prof);
 
   // Already took first profit in this coin? Then only the "rest" level is left.
   const raw: SellIntent[] =
@@ -136,9 +142,12 @@ export interface ScoreInput {
   minUpsideX: number;
 }
 
+export type RejectKind = "safety" | "liquidity" | "pressure" | "upside";
+
 export interface Score {
   score: number;
   rejected: string | null;
+  rejectKind?: RejectKind;
   reasons: string[];
 }
 
@@ -146,15 +155,15 @@ const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
 export function scoreCoin(i: ScoreInput): Score {
   const reasons: string[] = [];
-  const reject = (why: string): Score => ({ score: 0, rejected: why, reasons: [why] });
+  const reject = (kind: RejectKind, why: string): Score => ({ score: 0, rejected: why, rejectKind: kind, reasons: [why] });
 
-  if (i.mintAuthority) return reject("Developer can still mint new tokens");
-  if (i.freezeAuthority) return reject("Developer can freeze wallets (honeypot risk)");
-  if (i.liqUsd < i.minLiqUsd) return reject(`Liquidity $${Math.round(i.liqUsd)} is below the minimum`);
+  if (i.mintAuthority) return reject("safety", "Developer can still mint new tokens");
+  if (i.freezeAuthority) return reject("safety", "Developer can freeze wallets (honeypot risk)");
+  if (i.liqUsd < i.minLiqUsd) return reject("liquidity", `Liquidity $${Math.round(i.liqUsd)} is below the minimum`);
   if (i.plan.imminentDropPct >= i.wallDropPct)
-    return reject(`Holders already past their usual exit could drop the price ~${i.plan.imminentDropPct.toFixed(0)}% now`);
+    return reject("pressure", `Holders already past their usual exit could drop the price ~${i.plan.imminentDropPct.toFixed(0)}% now`);
   if (i.plan.upsideX < i.minUpsideX)
-    return reject(`First sell wall is only ${i.plan.upsideX.toFixed(2)}x away`);
+    return reject("upside", `First sell wall is only ${i.plan.upsideX.toFixed(2)}x away`);
 
   const upside = clamp01((Math.min(i.plan.upsideX, 3) - 1) / 2) * 35;
   reasons.push(`Room to first sell wall: ${i.plan.upsideX.toFixed(2)}x${i.plan.wallKnown ? "" : " (no wall found, default target)"}`);
@@ -178,4 +187,23 @@ export function scoreCoin(i: ScoreInput): Score {
 
   const score = Math.max(0, Math.min(100, upside + momentum + liquidity + spread + knowledge - pressure));
   return { score: Math.round(score), rejected: null, reasons };
+}
+
+export interface EntrySignal {
+  action: "BUY NOW" | "WAIT" | "AVOID";
+  maxEntry: number; // highest price (SOL) that still leaves MIN_UPSIDE_X to the take-profit
+  why: string;
+}
+
+/** Turns score + plan into one instruction: buy now (up to a price), wait for something, or stay away. */
+export function entrySignal(s: Score, plan: TradePlan, minScore: number, minUpsideX: number): EntrySignal {
+  const maxEntry = plan.takeProfit / minUpsideX;
+  const pctBelow = (1 - maxEntry / plan.entry) * 100;
+  if (s.rejectKind === "safety" || s.rejectKind === "liquidity") return { action: "AVOID", maxEntry, why: s.rejected ?? "" };
+  if (s.rejectKind === "pressure")
+    return { action: "WAIT", maxEntry, why: "Wait: holders past their usual exit may dump first. Re-check after they sell." };
+  if (s.rejectKind === "upside")
+    return { action: "WAIT", maxEntry, why: `Wait for a dip to ${maxEntry.toExponential(3)} SOL (${pctBelow.toFixed(0)}% lower): too close to the sell wall now` };
+  if (s.score < minScore) return { action: "WAIT", maxEntry, why: `Score ${s.score} is below ${minScore}: not enough edge yet` };
+  return { action: "BUY NOW", maxEntry, why: `Buy up to ${maxEntry.toExponential(3)} SOL, sell at ${plan.takeProfit.toExponential(3)} (just under the first wall)` };
 }
