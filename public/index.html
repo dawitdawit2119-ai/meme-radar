@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meme Radar</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3; --muted: #8b949e;
+    --green: #3fb950; --red: #f85149; --amber: #d29922; --blue: #58a6ff;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f8fa; --panel: #ffffff; --line: #d0d7de; --text: #1f2328; --muted: #656d76;
+            --green: #1a7f37; --red: #cf222e; --amber: #9a6700; --blue: #0969da; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  .pill { padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .pill.live { color: #fff; background: var(--red); border-color: var(--red); }
+  .pill.paper { color: var(--blue); border-color: var(--blue); }
+  .grow { flex: 1; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; font: inherit; }
+  button:hover { border-color: var(--muted); }
+  button.danger { color: var(--red); border-color: var(--red); }
+  input { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font: inherit; width: 340px; max-width: 100%; }
+  main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; padding: 16px; }
+  @media (max-width: 1000px) { main { grid-template-columns: minmax(0, 1fr); } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: color-mix(in srgb, var(--blue) 8%, transparent); }
+  tr.sel td { background: color-mix(in srgb, var(--blue) 14%, transparent); }
+  .g { color: var(--green); } .r { color: var(--red); } .a { color: var(--amber); } .m { color: var(--muted); }
+  .score { font-weight: 700; }
+  .bar { height: 14px; background: var(--red); border-radius: 3px; opacity: .8; }
+  .bar.soft { background: var(--amber); opacity: .6; }
+  .walls td { padding: 3px 8px; }
+  .events { max-height: 300px; overflow-y: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+  .events div { padding: 2px 0; border-bottom: 1px dashed var(--line); }
+  .stack > * + * { margin-top: 16px; }
+  .reasons { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+  a { color: var(--blue); }
+  .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 14px; margin-bottom: 10px; }
+  .kv div span { display: block; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Meme Radar</h1>
+  <span id="mode" class="pill">…</span>
+  <span id="status" class="pill">…</span>
+  <span id="rpc" class="pill">…</span>
+  <span id="bal" class="pill" hidden></span>
+  <span class="grow"></span>
+  <input id="tok" placeholder="Paste a token address to analyze">
+  <button id="go">Analyze</button>
+  <button id="scan">Scan now</button>
+  <button id="pause">Pause buying</button>
+  <button id="panic" class="danger">Sell all</button>
+</header>
+
+<main>
+  <div class="stack">
+    <section>
+      <h2>Ranked coins (deep analysis)</h2>
+      <div class="scroll"><table id="coins"></table></div>
+    </section>
+    <section id="detail"><h2>Coin detail</h2><p class="m">Click a coin to see its big holders and sell-wall map.</p></section>
+  </div>
+  <div class="stack">
+    <section>
+      <h2>Open positions</h2>
+      <div class="scroll"><table id="open"></table></div>
+    </section>
+    <section>
+      <h2>Closed trades <span id="totals" class="m"></span></h2>
+      <div class="scroll"><table id="closed"></table></div>
+    </section>
+    <section>
+      <h2>Scanner shortlist (DEX Screener numbers only)</h2>
+      <div class="scroll"><table id="cands"></table></div>
+    </section>
+    <section>
+      <h2>Log</h2>
+      <div id="events" class="events"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sci = (n) => (n == null || !isFinite(n) ? "?" : Number(n).toExponential(3));
+const short = (s) => `${s.slice(0, 4)}…${s.slice(-4)}`;
+const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 60 ? `${s | 0}s` : s < 3600 ? `${(s / 60) | 0}m` : `${(s / 3600).toFixed(1)}h`; };
+const usd = (n) => "$" + Math.round(n || 0).toLocaleString();
+const pct = (n) => `${n >= 0 ? "+" : ""}${n.toFixed(1)}%`;
+const cls = (n) => (n >= 0 ? "g" : "r");
+
+let S = null, selected = null;
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function scoreCell(a) {
+  if (a.score.rejected) return `<span class="r" title="${esc(a.score.rejected)}">✕ ${esc(a.score.rejected).slice(0, 38)}</span>`;
+  const c = a.score.score >= S.settings.minScore ? "g" : a.score.score >= 50 ? "a" : "m";
+  return `<span class="score ${c}">${a.score.score}</span>`;
+}
+
+function renderCoins() {
+  const rows = S.analyses.map((a) => `
+    <tr class="click ${selected === a.token ? "sel" : ""}" data-t="${esc(a.token)}">
+      <td><b>${esc(a.symbol)}</b></td><td>${scoreCell(a)}</td>
+      <td>${a.plan.upsideX.toFixed(2)}x</td><td>${usd(a.liqUsd)}</td><td>${usd(a.marketCap)}</td>
+      <td>${a.window.buySol.toFixed(1)} / ${a.window.sellSol.toFixed(1)}</td><td class="m">${ago(a.analyzedAt)}</td></tr>`).join("");
+  $("coins").innerHTML = `<tr><th>Coin</th><th>Score</th><th>To wall</th><th>Liquidity</th><th>MC</th><th>Buy/Sell SOL</th><th>Age</th></tr>${rows || '<tr><td colspan="7" class="m">Waiting for the first scan…</td></tr>'}`;
+  for (const tr of $("coins").querySelectorAll("tr.click")) tr.onclick = () => { selected = tr.dataset.t; renderCoins(); renderDetail(); };
+}
+
+function renderDetail() {
+  const a = S.analyses.find((x) => x.token === selected);
+  if (!a) return;
+  const maxSol = Math.max(...a.walls.map((w) => w.sol), 1e-9);
+  const walls = a.walls.map((w) => `
+    <tr><td>${(w.price / a.priceSol).toFixed(2)}x</td><td>${sci(w.price)}</td><td>${w.sol.toFixed(2)} SOL</td>
+    <td class="${w.matters ? "r" : "m"}">-${w.dropPct.toFixed(0)}%</td><td>${w.holders}</td>
+    <td style="width:40%"><div class="bar ${w.matters ? "" : "soft"}" style="width:${Math.max(2, (w.sol / maxSol) * 100)}%"></div></td></tr>`).join("");
+  const holders = a.holders.map((h) => {
+    const p = h.profile;
+    const habit = p && p.sampleTokens > 0 ? `${esc(p.type)} · sells ${(p.firstSellFraction * 100).toFixed(0)}% at ${p.firstSellMultiple.toFixed(2)}x · n=${p.sampleTokens} · win ${(p.winRate * 100).toFixed(0)}%` : '<span class="m">no history</span>';
+    return `<tr><td><a href="https://solscan.io/account/${esc(h.owner)}" target="_blank" rel="noopener">${short(h.owner)}</a></td>
+      <td>${h.pctSupply.toFixed(2)}%</td><td>${sci(h.avgCost)}</td>
+      <td class="${h.xNow == null ? "m" : h.xNow >= 1 ? "g" : "r"}">${h.xNow == null ? "?" : h.xNow.toFixed(2) + "x"}</td>
+      <td>${(h.soldShare * 100).toFixed(0)}%</td><td>${habit}</td>
+      <td>${h.nextSellPrice ? (h.nextSellPrice / a.priceSol).toFixed(2) + "x" : "?"}</td></tr>`;
+  }).join("");
+  $("detail").innerHTML = `
+    <h2>${esc(a.symbol)} · ${esc(a.name)} <a href="${esc(a.url)}" target="_blank" rel="noopener">DEX Screener ↗</a></h2>
+    <div class="kv">
+      <div><span>Price</span>${sci(a.priceSol)} SOL</div>
+      <div><span>Liquidity</span>${usd(a.liqUsd)} (${a.solReserve.toFixed(1)} SOL)</div>
+      <div><span>Pair age</span>${Math.round(a.pairAgeMin)} min</div>
+      <div><span>Last ${a.window.minutes} min</span>${a.window.trades} trades, ${a.window.uniqueBuyers} buyers</div>
+      <div><span>Top 10 wallets</span>${a.top10Pct == null ? "?" : a.top10Pct.toFixed(1) + "%"}</div>
+      <div><span>Plan</span>TP ${a.plan.upsideX.toFixed(2)}x · SL -${S.settings.stopLossPct}%</div>
+    </div>
+    <div>Score <b>${a.score.score}</b>${a.score.rejected ? ` <span class="r">rejected: ${esc(a.score.rejected)}</span>` : ""}</div>
+    <ul class="reasons">${a.score.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+    ${a.rpcNote ? `<p class="m">${esc(a.rpcNote)}</p>` : ""}
+    <h2 style="margin-top:14px">Sell-wall map (where big holders usually take profit)</h2>
+    <div class="scroll"><table class="walls"><tr><th>From now</th><th>Price SOL</th><th>Would sell</th><th>Drop</th><th>Wallets</th><th></th></tr>${walls || '<tr><td colspan="6" class="m">No predictable sellers</td></tr>'}</table></div>
+    <h2 style="margin-top:14px">Big holders</h2>
+    <div class="scroll"><table><tr><th>Wallet</th><th>Supply</th><th>Entry SOL</th><th>Now</th><th>Sold</th><th>Habit</th><th>Next sell</th></tr>${holders}</table></div>`;
+}
+
+function renderPositions() {
+  $("open").innerHTML = `<tr><th>Coin</th><th>Mode</th><th>Cost</th><th>Value</th><th>PnL</th><th>TP</th><th>Held</th><th></th></tr>` +
+    (S.open.map((p) => {
+      const v = p.live?.valueSol, pnl = v != null ? (v / p.cost_sol - 1) * 100 : null;
+      return `<tr><td><b>${esc(p.symbol)}</b></td><td>${p.mode}</td><td>${p.cost_sol.toFixed(3)}</td>
+        <td>${v != null ? v.toFixed(4) : "…"}</td><td class="${pnl == null ? "m" : cls(pnl)}">${pnl == null ? "…" : pct(pnl)}</td>
+        <td>${(p.tp / p.entry_price).toFixed(2)}x</td><td>${ago(p.opened_at)}</td>
+        <td><button data-sell="${p.id}">Sell</button></td></tr>`;
+    }).join("") || '<tr><td colspan="8" class="m">No open positions</td></tr>');
+  for (const b of $("open").querySelectorAll("[data-sell]")) b.onclick = () => api("/api/sell", { id: Number(b.dataset.sell) }).then(refresh).catch((e) => alert(e.message));
+
+  const t = S.totals;
+  $("totals").innerHTML = t.n ? `· ${t.n} trades · win ${((t.wins / t.n) * 100).toFixed(0)}% · <span class="${cls(t.pnl)}">${t.pnl >= 0 ? "+" : ""}${t.pnl.toFixed(4)} SOL</span>` : "";
+  $("closed").innerHTML = `<tr><th>Coin</th><th>Mode</th><th>PnL</th><th>Reason</th><th>When</th></tr>` +
+    (S.closed.map((p) => {
+      const r = (p.proceeds_sol / p.cost_sol - 1) * 100;
+      return `<tr><td>${esc(p.symbol)}</td><td>${p.mode}</td><td class="${cls(r)}">${pct(r)}</td><td class="m">${esc(p.exit_reason)}</td><td class="m">${ago(p.closed_at)}</td></tr>`;
+    }).join("") || '<tr><td colspan="5" class="m">None yet</td></tr>');
+}
+
+function renderRest() {
+  $("mode").textContent = S.mode === "live" ? "LIVE MONEY" : "Paper trading";
+  $("mode").className = "pill " + S.mode;
+  $("status").textContent = S.paused ? "Buying paused" : S.scan.running ? "Scanning…" : `Next scan in ~${Math.max(0, Math.round((S.scan.lastScanAt + S.scan.intervalMin * 60000 - Date.now()) / 60000))} min`;
+  $("rpc").textContent = `RPC today ${S.rpcCallsToday.toLocaleString()} / ${S.rpcDailyLimit.toLocaleString()}`;
+  $("bal").hidden = S.balanceSol == null;
+  if (S.balanceSol != null) $("bal").textContent = `Wallet ${S.balanceSol.toFixed(3)} SOL`;
+  $("pause").textContent = S.paused ? "Resume buying" : "Pause buying";
+  $("cands").innerHTML = `<tr><th>Coin</th><th>Quick</th><th>Liquidity</th><th>Vol 1h</th><th>Buys 1h</th><th>Age</th></tr>` +
+    (S.scan.lastCandidates.map((c) => `<tr class="click" data-t="${esc(c.token)}"><td>${esc(c.symbol)}</td><td>${c.quick}</td><td>${usd(c.liqUsd)}</td><td>${usd(c.volH1)}</td><td>${(c.buyRatioH1 * 100).toFixed(0)}%</td><td>${Math.round(c.pairAgeMin)}m</td></tr>`).join("") || '<tr><td colspan="6" class="m">—</td></tr>');
+  for (const tr of $("cands").querySelectorAll("tr.click")) tr.onclick = () => { $("tok").value = tr.dataset.t; };
+  $("events").innerHTML = S.events.map((e) => `<div class="${e.level === "trade" ? "g" : e.level === "error" ? "r" : e.level === "warn" ? "a" : ""}">${new Date(e.at).toLocaleTimeString()} ${esc(e.message)}</div>`).join("");
+}
+
+async function refresh() {
+  try {
+    S = await api("/api/state");
+    renderCoins(); renderDetail(); renderPositions(); renderRest();
+  } catch (e) { $("status").textContent = "Server offline"; }
+}
+
+$("go").onclick = async () => {
+  const token = $("tok").value.trim();
+  if (!token) return;
+  $("go").disabled = true; $("go").textContent = "Analyzing… (up to a minute)";
+  try { const a = await api("/api/analyze", { token }); selected = a.token; await refresh(); }
+  catch (e) { alert(e.message); }
+  finally { $("go").disabled = false; $("go").textContent = "Analyze"; }
+};
+$("scan").onclick = () => api("/api/scan", {}).then(refresh);
+$("pause").onclick = () => api(S.paused ? "/api/resume" : "/api/pause", {}).then(refresh);
+$("panic").onclick = () => { if (confirm("Sell every open position now and pause buying?")) api("/api/panic", {}).then(refresh); };
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+{
+  "name": "meme-radar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Solana meme-coin radar: profiles big wallets' selling habits, maps where they will sell, and trades the gap.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "tsx --no-warnings=ExperimentalWarning src/index.ts",
+    "analyze": "tsx --no-warnings=ExperimentalWarning src/cli-analyze.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@solana/web3.js": "1.98.4",
+    "bs58": "6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3"
+  }
+}
