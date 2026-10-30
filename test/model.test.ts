@@ -47,8 +47,11 @@ test("a confident 2x taker: half at 2x, the rest at 3x", () => {
   );
 });
 
-test("no history falls back to the 2x/3x prior; unknown entry gives no intents", () => {
-  assert.equal(expectedSells(holder({ profile: null }), 1)[0]?.price, 2);
+test("no history falls back to the measured crowd habit: the whole bag at ~0.93x; unknown entry gives no intents", () => {
+  const s = expectedSells(holder({ profile: null }), 0.5);
+  assert.deepEqual(s.map((x) => [x.kind, x.price, x.tokens]), [["first take-profit", 0.93, 1000]]);
+  // a crowd holder in profit is already past that exit: pressure sits at the current price
+  assert.equal(expectedSells(holder({ profile: null }), 1.2)[0]?.kind, "overdue");
   assert.equal(expectedSells(holder({ avgCost: null }), 1).length, 0);
 });
 

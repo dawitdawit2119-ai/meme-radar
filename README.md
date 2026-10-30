@@ -41,7 +41,7 @@ Parsed transactions and wallet profiles are cached in `data/radar.db` (SQLite). 
 
 - One trader often uses many wallets, so a "whale" can look like several small holders.
 - Bots and insiders don't follow habits. They are labeled and treated as sellers at the current price when in profit.
-- A wallet with few past trades says little. Its habits are blended toward a 2x/3x default, weighted by confidence.
+- A wallet with few past trades says little. Its habits are blended toward the measured crowd habit (sell everything at ~0.93x of cost, from the backtest), weighted by confidence.
 - Trades paid in USDC or routed token-for-token are skipped; only SOL trades are read.
 - Meme coins are mostly losing bets. This tool shifts the odds; it doesn't remove the risk.
 

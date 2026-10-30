@@ -202,7 +202,7 @@ export async function analyzeToken(token: string, knownPair?: Pair): Promise<Ana
   // 5. Sell-wall map → plan → score
   const intents = holders.flatMap((h) => expectedSells(h, p0));
   const walls = buildWalls(intents, p0, solReserve, config.wallDropPct);
-  const plan = makePlan(walls, p0, { tpBufferPct: config.tpBufferPct, stopLossPct: config.stopLossPct });
+  const plan = makePlan(walls, p0, { tpBufferPct: config.tpBufferPct, stopLossPct: config.stopLossPct, defaultUpsideX: config.defaultTpX });
 
   const tracked = holders.reduce((s, h) => s + h.tokens, 0) || 1;
   const known = holders.filter((h) => h.avgCost !== null);

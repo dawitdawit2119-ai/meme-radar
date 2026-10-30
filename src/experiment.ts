@@ -5,7 +5,7 @@ import { db, logEvent } from "./db.ts";
 import { bestSolPairs, discoverTokens, pairsForTokens } from "./dexscreener.ts";
 import { prefilter, quickScore } from "./scanner.ts";
 import { startServer } from "./server.ts";
-import { monitorOnce, quote, state, tryEnter, type Position } from "./trader.ts";
+import { quote, startExitLoops, state, tryEnter, type Position } from "./trader.ts";
 
 // Paper-trades N coins with the app's own engine (analysis exits), and on the same coins at the
 // same entry also runs two plain strategies, so we can see whether the analysis adds anything:
@@ -90,13 +90,14 @@ for (const a0 of [...buys, ...fill].slice(0, N)) {
 }
 logEvent("info", `Experiment: ${trials.length} paper positions open (${trials.filter((t) => !t.forced).length} BUY NOW, ${trials.filter((t) => t.forced).length} forced WAIT for contrast). Watch: http://localhost:${config.port}`);
 
-// 2. Run until the engine and both shadows have exited every coin
+// 2. Run until the engine and both shadows have exited every coin. The app's own exit loops sell
+// the real positions; this loop only scores the two plain strategies from the same prices.
+startExitLoops();
 const posOpen = (id: number) =>
   (db.prepare("SELECT status FROM positions WHERE id = ?").get(id) as { status: string }).status === "open";
 
 let lastStatus = Date.now();
 while (trials.some((t) => posOpen(t.positionId) || !t.simple.done || !t.hold.done)) {
-  await monitorOnce();
   for (const t of trials) {
     if (t.simple.done && t.hold.done) continue;
     let value: number;
@@ -134,7 +135,7 @@ while (trials.some((t) => posOpen(t.positionId) || !t.simple.done || !t.hold.don
       .join(" | ");
     logEvent("info", `Experiment status: ${row}`);
   }
-  await new Promise((r) => setTimeout(r, 15_000));
+  await new Promise((r) => setTimeout(r, 5_000));
 }
 
 // 3. Report

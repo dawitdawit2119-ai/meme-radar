@@ -52,6 +52,9 @@ export const config = {
   stopLossPct: num("STOP_LOSS_PCT", 25),
   maxHoldMin: num("MAX_HOLD_MIN", 60),
   holderDumpExitPct: num("HOLDER_DUMP_EXIT_PCT", 30),
+  defaultTpX: num("DEFAULT_TP_X", 1.3),
+  exitCheckSec: num("EXIT_CHECK_SEC", 3),
+  priceStaleSec: num("PRICE_STALE_SEC", 30),
 
   liveTrading: bool("LIVE_TRADING", false),
   privateKey: str("PRIVATE_KEY", ""),

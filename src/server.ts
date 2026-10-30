@@ -36,6 +36,7 @@ async function stateJson() {
   return {
     mode: config.liveTrading ? "live" : "paper",
     paused: state.paused,
+    priceAlarm: state.priceAlarm,
     wallet: walletAddress(),
     balanceSol: balanceCache.value,
     rpcCallsToday: rpcCallsToday(),

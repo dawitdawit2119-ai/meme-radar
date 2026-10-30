@@ -3,7 +3,7 @@ import bs58 from "bs58";
 import type { Analysis } from "./analyze.ts";
 import { config, WSOL } from "./config.ts";
 import { db, logEvent } from "./db.ts";
-import { rpc } from "./rpc.ts";
+import { errText, rpc } from "./rpc.ts";
 import { fetchManyParsed, legSide, signaturesFor } from "./swaps.ts";
 
 // Auto-trader. Paper mode (default) uses real Jupiter quotes but never sends a transaction.
@@ -35,6 +35,9 @@ export interface Position {
 export const state = {
   paused: false,
   lastPrice: new Map<number, { priceSol: number; valueSol: number; at: number }>(),
+  lastPriceError: new Map<number, string>(),
+  /** Open positions whose exit rules are running blind (no fresh price). Shown in red on the dashboard. */
+  priceAlarm: [] as { id: number; symbol: string; ageSec: number; error: string | null }[],
 };
 
 // ---------- wallet ----------
@@ -83,11 +86,25 @@ function jupHeaders(): Record<string, string> {
   return h;
 }
 
+/** One retry on network errors, 429 and 5xx, with a short timeout so a hung socket can't stall exits. */
 export async function quote(inputMint: string, outputMint: string, amountRaw: bigint): Promise<Quote> {
   const url = `${config.jupApi}/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${config.slippageBps}`;
-  const res = await fetch(url, { headers: jupHeaders(), signal: AbortSignal.timeout(15_000) });
-  if (!res.ok) throw new Error(`Jupiter quote HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return (await res.json()) as Quote;
+  for (let attempt = 1; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url, { headers: jupHeaders(), signal: AbortSignal.timeout(8_000) });
+    } catch (err) {
+      if (attempt >= 2) throw new Error(`Jupiter quote: ${errText(err)}`);
+      await new Promise((r) => setTimeout(r, 500));
+      continue;
+    }
+    if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+      await new Promise((r) => setTimeout(r, 1000));
+      continue;
+    }
+    if (!res.ok) throw new Error(`Jupiter quote HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return (await res.json()) as Quote;
+  }
 }
 
 async function executeSwap(q: Quote): Promise<string> {
@@ -214,28 +231,42 @@ export async function tryEnter(a: Analysis, opts: { force?: boolean } = {}): Pro
   return Number(res.lastInsertRowid);
 }
 
+// Two loops (and the dashboard) can decide to sell the same position at once; only one may.
+const exiting = new Set<number>();
+
 export async function exitPosition(p: Position, reason: string): Promise<void> {
-  const raw = config.liveTrading && p.mode === "live" ? await tokenBalanceRaw(p.token) : BigInt(Math.floor(p.tokens * 10 ** p.decimals));
-  let proceeds = 0;
-  let sig: string | null = null;
-  if (raw > 0n) {
-    const q = await quote(p.token, WSOL, raw);
-    proceeds = Number(q.outAmount) / 1e9;
-    if (p.mode === "live") sig = await executeSwap(q);
+  if (exiting.has(p.id)) return;
+  exiting.add(p.id);
+  try {
+    const row = db.prepare("SELECT status FROM positions WHERE id = ?").get(p.id) as { status: string } | undefined;
+    if (row?.status !== "open") return;
+    const raw = config.liveTrading && p.mode === "live" ? await tokenBalanceRaw(p.token) : BigInt(Math.floor(p.tokens * 10 ** p.decimals));
+    let proceeds = 0;
+    let sig: string | null = null;
+    if (raw > 0n) {
+      const q = await quote(p.token, WSOL, raw);
+      proceeds = Number(q.outAmount) / 1e9;
+      if (p.mode === "live") sig = await executeSwap(q);
+    }
+    const exitPrice = p.tokens > 0 ? proceeds / p.tokens : 0;
+    db.prepare(
+      "UPDATE positions SET status = 'closed', closed_at = ?, exit_price = ?, proceeds_sol = ?, exit_reason = ?, sell_sig = ? WHERE id = ?",
+    ).run(Date.now(), exitPrice, proceeds, reason, sig, p.id);
+    const pnl = proceeds - p.cost_sol;
+    logEvent("trade", `SELL ${p.symbol} (${p.mode}) ${reason} | ${proceeds.toFixed(4)} SOL | PnL ${pnl >= 0 ? "+" : ""}${pnl.toFixed(4)} SOL (${((proceeds / p.cost_sol - 1) * 100).toFixed(1)}%)`);
+  } finally {
+    exiting.delete(p.id);
   }
-  const exitPrice = p.tokens > 0 ? proceeds / p.tokens : 0;
-  db.prepare(
-    "UPDATE positions SET status = 'closed', closed_at = ?, exit_price = ?, proceeds_sol = ?, exit_reason = ?, sell_sig = ? WHERE id = ?",
-  ).run(Date.now(), exitPrice, proceeds, reason, sig, p.id);
-  const pnl = proceeds - p.cost_sol;
-  logEvent("trade", `SELL ${p.symbol} (${p.mode}) ${reason} | ${proceeds.toFixed(4)} SOL | PnL ${pnl >= 0 ? "+" : ""}${pnl.toFixed(4)} SOL (${((proceeds / p.cost_sol - 1) * 100).toFixed(1)}%)`);
 }
 
 // ---------- monitor ----------
+//
+// Two independent loops, so a slow one can never delay a sell:
+//   fast loop (every EXIT_CHECK_SEC): one Jupiter quote per position -> take-profit / stop-loss / max hold
+//   dump loop (every 60 s):           RPC scan of the pool for tracked big holders selling
 
 const seenSigs = new Map<number, Set<string>>();
 const soldByWatched = new Map<number, Map<string, number>>();
-let lastDumpCheck = 0;
 
 async function holderDumping(p: Position): Promise<string | null> {
   const watch = JSON.parse(p.watch_json) as { owner: string; tokens: number }[];
@@ -265,26 +296,84 @@ async function holderDumping(p: Position): Promise<string | null> {
   return null;
 }
 
-export async function monitorOnce(): Promise<void> {
-  const checkDumps = Date.now() - lastDumpCheck > 60_000;
-  if (checkDumps) lastDumpCheck = Date.now();
-  for (const p of openPositions()) {
-    try {
-      const q = await quote(p.token, WSOL, BigInt(Math.floor(p.tokens * 10 ** p.decimals)));
-      const valueSol = Number(q.outAmount) / 1e9;
-      const priceSol = valueSol / p.tokens; // real exit price including price impact
-      state.lastPrice.set(p.id, { priceSol, valueSol, at: Date.now() });
-
+/** Price check + TP/SL/max-hold for every open position, all in parallel. */
+export async function checkExitsOnce(): Promise<void> {
+  const open = openPositions();
+  await Promise.all(
+    open.map(async (p) => {
+      let priceSol: number;
+      try {
+        const q = await quote(p.token, WSOL, BigInt(Math.floor(p.tokens * 10 ** p.decimals)));
+        const valueSol = Number(q.outAmount) / 1e9;
+        priceSol = valueSol / p.tokens; // real exit price including price impact
+        state.lastPrice.set(p.id, { priceSol, valueSol, at: Date.now() });
+        state.lastPriceError.delete(p.id);
+      } catch (err) {
+        state.lastPriceError.set(p.id, errText(err));
+        return;
+      }
       let reason: string | null = null;
-      if (priceSol >= p.tp) reason = `take-profit (${(priceSol / p.entry_price).toFixed(2)}x, just under the sell wall)`;
+      if (priceSol >= p.tp) reason = `take-profit (${(priceSol / p.entry_price).toFixed(2)}x)`;
       else if (priceSol <= p.sl) reason = `stop-loss (-${config.stopLossPct}%)`;
       else if (Date.now() - p.opened_at > config.maxHoldMin * 60_000) reason = `max hold ${config.maxHoldMin} min`;
-      else if (checkDumps) reason = await holderDumping(p);
+      if (reason) await exitPosition(p, reason).catch((err) => logEvent("error", `sell ${p.symbol} (${reason}): ${errText(err)}`));
+    }),
+  );
+  updatePriceAlarm(open);
+}
+
+/** Raises (and logs once) when a position has had no fresh price for PRICE_STALE_SEC: its stop-loss is blind. */
+function updatePriceAlarm(open: Position[]): void {
+  const was = new Set(state.priceAlarm.map((a) => a.id));
+  const now = Date.now();
+  state.priceAlarm = open
+    .map((p) => ({ p, ageSec: Math.round((now - (state.lastPrice.get(p.id)?.at ?? p.opened_at)) / 1000) }))
+    .filter(({ ageSec }) => ageSec >= config.priceStaleSec)
+    .map(({ p, ageSec }) => ({ id: p.id, symbol: p.symbol, ageSec, error: state.lastPriceError.get(p.id) ?? null }));
+  for (const a of state.priceAlarm) {
+    if (!was.has(a.id)) logEvent("error", `PRICES STALE for ${a.symbol}: no price for ${a.ageSec}s, stop-loss is blind. Last error: ${a.error ?? "none"}`);
+  }
+  const still = new Set(state.priceAlarm.map((a) => a.id));
+  for (const id of was) {
+    const p = open.find((x) => x.id === id);
+    if (p && !still.has(id)) logEvent("info", `Prices back for ${p.symbol}`);
+  }
+}
+
+/** Slow check: did a tracked big holder dump? Runs on its own loop so it never delays a TP/SL sell. */
+export async function checkHolderDumpsOnce(): Promise<void> {
+  for (const p of openPositions()) {
+    try {
+      const reason = await holderDumping(p);
       if (reason) await exitPosition(p, reason);
     } catch (err) {
-      logEvent("error", `monitor ${p.symbol}: ${(err as Error).message}`);
+      logEvent("error", `holder check ${p.symbol}: ${errText(err)}`);
     }
   }
+}
+
+/** Starts both monitor loops. The fast loop slows itself with more positions (~1.1 s per quote) to stay under Jupiter's free rate limit. */
+export function startExitLoops(): void {
+  const fast = async () => {
+    try {
+      await checkExitsOnce();
+    } catch (err) {
+      logEvent("error", `exit loop: ${errText(err)}`);
+    }
+    setTimeout(fast, Math.max(config.exitCheckSec * 1000, openPositions().length * 1100));
+  };
+  void fast();
+
+  let dumpBusy = false;
+  setInterval(async () => {
+    if (dumpBusy) return;
+    dumpBusy = true;
+    try {
+      await checkHolderDumpsOnce();
+    } finally {
+      dumpBusy = false;
+    }
+  }, 60_000);
 }
 
 export async function panicSellAll(): Promise<void> {

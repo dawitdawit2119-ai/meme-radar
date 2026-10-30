@@ -21,7 +21,7 @@ for (const h of a.holders) {
   const p = h.profile;
   console.log(
     `  ${short(h.owner)} ${h.pctSupply.toFixed(2).padStart(5)}%  entry ${sci(h.avgCost)}  now ${h.xNow ? h.xNow.toFixed(2) + "x" : "?"}  ` +
-      `${p && p.sampleTokens > 0 ? `${p.type}, usually sells ${(p.firstSellFraction * 100).toFixed(0)}% at ${p.firstSellMultiple.toFixed(2)}x (n=${p.sampleTokens})` : "no completed trades seen (2x/3x default)"}` +
+      `${p && p.sampleTokens > 0 ? `${p.type}, usually sells ${(p.firstSellFraction * 100).toFixed(0)}% at ${p.firstSellMultiple.toFixed(2)}x (n=${p.sampleTokens})` : "no completed trades seen (crowd default: all at ~0.93x)"}` +
       `  next sell ~${sci(h.nextSellPrice)}`,
   );
 }

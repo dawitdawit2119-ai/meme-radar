@@ -32,6 +32,13 @@ export function rpcBudgetLeft(): boolean {
   return rpcCallsToday() < config.rpcDailyLimit;
 }
 
+/** "fetch failed" alone says nothing; the cause (ECONNRESET, ENOTFOUND, UND_ERR_SOCKET…) does. */
+export function errText(err: unknown): string {
+  const e = err as Error & { cause?: { code?: string; message?: string } };
+  const cause = e?.cause ? ` (${[e.cause.code, e.cause.message].filter(Boolean).join(": ")})` : "";
+  return `${e?.message ?? String(err)}${cause}`;
+}
+
 export class RpcError extends Error {
   constructor(message: string, readonly code?: number) {
     super(message);
@@ -52,7 +59,7 @@ export async function rpc<T>(method: string, params: unknown[]): Promise<T> {
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
-      if (++attempt > 4) throw new RpcError(`${method}: network error ${(err as Error).message}`);
+      if (++attempt > 4) throw new RpcError(`${method}: network error ${errText(err)}`);
       await sleep(500 * 2 ** attempt);
       continue;
     }

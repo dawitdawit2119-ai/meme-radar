@@ -1,7 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { PublicKey } from "@solana/web3.js";
 import { bestSolPairs, discoverTokens, pairsForTokens } from "./dexscreener.ts";
-import { habitTargets, PRIOR } from "./model.ts";
+import { habitTargets } from "./model.ts";
+
+/** The original "everyone sells at 2x" assumption, kept as a baseline to beat. */
+const OLD_GUESS_X = 2;
 import { rpcCallsToday } from "./rpc.ts";
 import { prefilter, quickScore } from "./scanner.ts";
 import { fetchManyParsed, legSide, signaturesFor } from "./swaps.ts";
@@ -104,7 +107,7 @@ if (cases.length === 0) {
 const popMedian = median(trainFirstSells);
 const within = (xs: number[]) => xs.filter((e) => e < Math.log(1.3)).length / xs.length;
 const modelErr = cases.map((c) => logErr(c.predicted, c.actual));
-const priorErr = cases.map((c) => logErr(PRIOR.firstSellMultiple, c.actual));
+const priorErr = cases.map((c) => logErr(OLD_GUESS_X, c.actual));
 const popErr = cases.map((c) => logErr(popMedian, c.actual));
 const soldEarly = cases.filter((c) => c.actual < c.predicted * 0.95).length / cases.length;
 const fracErr = median(cases.map((c) => Math.abs(c.predictedFrac - c.actualFrac)));
@@ -128,7 +131,7 @@ const summary = {
       type: ty,
       cases: cs.length,
       modelWithin30: within(cs.map((c) => logErr(c.predicted, c.actual))),
-      guess2xWithin30: within(cs.map((c) => logErr(PRIOR.firstSellMultiple, c.actual))),
+      guess2xWithin30: within(cs.map((c) => logErr(OLD_GUESS_X, c.actual))),
     };
   }),
   rpcCalls: rpcCallsToday() - callsAtStart,

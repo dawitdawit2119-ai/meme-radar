@@ -27,8 +27,13 @@ export interface WallLevel {
   matters: boolean;
 }
 
-/** Industry-wide habit used when a wallet has little history: half at 2x, the rest near 3x. */
-export const PRIOR = { firstSellMultiple: 2, firstSellFraction: 0.5, avgSellMultiple: 3 };
+/**
+ * Habit used when a wallet has little history. Measured, not assumed: the walk-forward backtest
+ * (data/backtest-1793128485901.json, 9 wallets, 65 unseen coins) found the crowd's first sell at
+ * a median 0.93x of cost, selling the whole bag at once. The old "half at 2x, rest at 3x" guess
+ * was within 30% only 8% of the time; this crowd value was within 30% 52% of the time.
+ */
+export const PRIOR = { firstSellMultiple: 0.93, firstSellFraction: 1, avgSellMultiple: 1.2 };
 
 /**
  * Constant-product pool (x*y=k): selling tokens worth `sellSol` at the current price into a
@@ -75,7 +80,7 @@ export function expectedSells(h: Holder, p0: number): SellIntent[] {
           { owner: h.owner, price: h.avgCost * m2, tokens: h.tokens * (1 - f1), kind: "rest" },
         ];
   // A target below the current price means they are past their usual exit: selling could come any moment.
-  return raw.map((s) => (s.price <= p0 ? { ...s, price: p0, kind: "overdue" } : s));
+  return raw.filter((s) => s.tokens > 0).map((s) => (s.price <= p0 ? { ...s, price: p0, kind: "overdue" } : s));
 }
 
 /** Groups sell intents into ~5% price bands and estimates each band's price impact. */
@@ -114,7 +119,7 @@ export function makePlan(
 ): TradePlan {
   const imminent = walls.find((w) => w.price <= p0 * 1.0001);
   const firstWall = walls.find((w) => w.price > p0 * 1.02 && w.matters) ?? null;
-  const takeProfit = firstWall ? firstWall.price * (1 - opts.tpBufferPct / 100) : p0 * (opts.defaultUpsideX ?? 2);
+  const takeProfit = firstWall ? firstWall.price * (1 - opts.tpBufferPct / 100) : p0 * (opts.defaultUpsideX ?? 1.3);
   return {
     entry: p0,
     takeProfit,
